@@ -1,7 +1,9 @@
 package com.example
 
 import com.example.model.ArticleBlock
+import com.example.model.ImageMediaFilter
 import com.example.network.ArticleExtractor
+import com.example.network.ImageSearchEngine
 import com.example.network.UrlCleaner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -78,5 +80,28 @@ class ArticleExtractorTest {
         assertFalse(bodyText.contains("Sponsored Ad"))
         assertFalse(bodyText.contains("আরও পড়ুন"))
         assertFalse(bodyText.contains("অন্য খবর"))
+    }
+
+    @Test
+    fun imageSearchEngine_parsesBingAndWebpageImagesAndGifs() {
+        val sampleBingHtml = """
+            <div>
+                <div class="imgpt">
+                    <a class="iusc" m='{"murl":"https://media.example.com/funny_cat.gif","turl":"https://th.bing.com/th/id/123","purl":"https://giphy.com/gifs/cat-123","t":"Funny Cat Reaction GIF"}'></a>
+                    <div class="img_info">480 × 360 · gif</div>
+                </div>
+                <div class="imgpt">
+                    <a class="iusc" m='{"murl":"https://images.example.com/sunset.png","turl":"https://th.bing.com/th/id/456","purl":"https://unsplash.com/photos/sunset","t":"Sunset Wallpaper HD"}'></a>
+                </div>
+            </div>
+        """.trimIndent()
+
+        val engine = ImageSearchEngine()
+        val parsed = engine.parseBingAsyncHtml(sampleBingHtml, ImageMediaFilter.ALL)
+        assertEquals(2, parsed.size)
+        assertTrue(parsed[0].isGif)
+        assertEquals("GIF", parsed[0].formatLabel)
+        assertEquals("Funny Cat Reaction GIF", parsed[0].title)
+        assertEquals("PNG", parsed[1].formatLabel)
     }
 }
