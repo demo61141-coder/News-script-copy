@@ -311,6 +311,7 @@ class MainActivity : ComponentActivity() {
                             ReaderScreen(
                                 readerState = readerState,
                                 preferences = preferences,
+                                downloadingIds = downloadingIds,
                                 onBack = { navController.popBackStack() },
                                 onRefresh = { targetUrl ->
                                     viewModel.loadArticle(targetUrl, forceRefresh = true)
@@ -320,7 +321,8 @@ class MainActivity : ComponentActivity() {
                                 onUpdateLineHeight = viewModel::updateLineHeight,
                                 onUpdateSurfaceTheme = viewModel::updateSurfaceTheme,
                                 onUpdateFontStyle = viewModel::updateFontStyle,
-                                onUpdateShowImages = viewModel::updateShowImages
+                                onUpdateShowImages = viewModel::updateShowImages,
+                                onDownloadImageItem = viewModel::downloadImageToGallery
                             )
                         }
                     }

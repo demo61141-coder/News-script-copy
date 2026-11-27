@@ -1,13 +1,13 @@
 package com.example.ui
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Bitmap
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +40,7 @@ import androidx.compose.material.icons.filled.ImageSearch
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -63,7 +63,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -79,9 +78,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,6 +93,7 @@ import coil.request.ImageRequest
 import com.example.model.AppLanguage
 import com.example.model.ImageSearchItem
 import com.example.network.SavedMediaResult
+import com.example.network.UrlCleaner
 import kotlinx.coroutines.launch
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -115,6 +117,7 @@ fun MiniBrowserScreen(
     val strings = remember(language) { stringsFor(language) }
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val clipboardManager = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val gifImageLoader = rememberGifEnabledImageLoader()
@@ -125,7 +128,7 @@ fun MiniBrowserScreen(
     var canGoForward by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    var longPressedImageUrl by remember { mutableStateOf<String?>(null) }
+    var previewItemsState by remember { mutableStateOf<Pair<List<ImageSearchItem>, Int>?>(null) }
     var showPageImagesSheet by remember { mutableStateOf(false) }
 
     val webView = remember {
@@ -148,7 +151,19 @@ fun MiniBrowserScreen(
                 ) {
                     val imgUrl = hit.extra
                     if (!imgUrl.isNullOrBlank() && imgUrl.startsWith("http")) {
-                        longPressedImageUrl = imgUrl
+                        val pageUrl = wv.url ?: currentUrl
+                        val isGif = imgUrl.contains(".gif", ignoreCase = true)
+                        val singleItem = ImageSearchItem(
+                            id = imgUrl.hashCode().toString(),
+                            title = wv.title?.takeIf { it.isNotBlank() } ?: UrlCleaner.extractDomain(pageUrl),
+                            imageUrl = imgUrl,
+                            thumbnailUrl = imgUrl,
+                            sourcePageUrl = pageUrl,
+                            sourceDomain = UrlCleaner.extractDomain(pageUrl),
+                            isGif = isGif,
+                            formatLabel = if (isGif) "GIF" else "IMG"
+                        )
+                        previewItemsState = listOf(singleItem) to 0
                         return@setOnLongClickListener true
                     }
                 }
@@ -488,75 +503,6 @@ fun MiniBrowserScreen(
             )
         }
 
-        // Long-press image/GIF instant download dialog
-        val tappedImageUrl = longPressedImageUrl
-        if (tappedImageUrl != null) {
-            AlertDialog(
-                onDismissRequest = { longPressedImageUrl = null },
-                title = {
-                    Text(
-                        text = strings.downloadToGallery,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                },
-                text = {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(tappedImageUrl)
-                                .crossfade(true)
-                                .build(),
-                            imageLoader = gifImageLoader,
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(180.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                        )
-                        Text(
-                            text = tappedImageUrl,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            val urlToSave = tappedImageUrl
-                            longPressedImageUrl = null
-                            onDownloadDirectImageUrl(urlToSave, webViewRef?.url) { result ->
-                                scope.launch {
-                                    val msg = if (result.isSuccess) {
-                                        strings.savedToGalleryFeedback
-                                    } else {
-                                        strings.downloadFailedFeedback
-                                    }
-                                    snackbarHostState.showSnackbar(msg)
-                                }
-                            }
-                        }
-                    ) {
-                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(strings.downloadToGallery)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { longPressedImageUrl = null }) {
-                        Text(strings.clearLabel)
-                    }
-                }
-            )
-        }
-
         // Bottom Sheet showing all Images & GIFs extracted from the current webpage
         if (showPageImagesSheet) {
             ModalBottomSheet(
@@ -614,16 +560,7 @@ fun MiniBrowserScreen(
                                         .aspectRatio(1f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable {
-                                            onDownloadImageItem(item) { result ->
-                                                scope.launch {
-                                                    val msg = if (result.isSuccess) {
-                                                        strings.savedToGalleryFeedback
-                                                    } else {
-                                                        strings.downloadFailedFeedback
-                                                    }
-                                                    snackbarHostState.showSnackbar(msg)
-                                                }
-                                            }
+                                            previewItemsState = extractedImages to idx
                                         }
                                         .testTag("extracted_page_image_$idx")
                                 ) {
@@ -645,14 +582,37 @@ fun MiniBrowserScreen(
                                                 .align(Alignment.TopStart)
                                                 .padding(6.dp)
                                         ) {
-                                            Text(
-                                                text = item.formatLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.ZoomIn,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = item.formatLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White
+                                                )
+                                            }
                                         }
                                         Surface(
+                                            onClick = {
+                                                onDownloadImageItem(item) { result ->
+                                                    scope.launch {
+                                                        val msg = if (result.isSuccess) {
+                                                            strings.savedToGalleryFeedback
+                                                        } else {
+                                                            strings.downloadFailedFeedback
+                                                        }
+                                                        snackbarHostState.showSnackbar(msg)
+                                                    }
+                                                }
+                                            },
                                             shape = CircleShape,
                                             color = MaterialTheme.colorScheme.secondary,
                                             modifier = Modifier
@@ -684,6 +644,46 @@ fun MiniBrowserScreen(
                     }
                 }
             }
+        }
+
+        // Full-Screen Zoomable Image Previewer for long-pressed or extracted browser images
+        val activePreview = previewItemsState
+        if (activePreview != null && activePreview.first.isNotEmpty()) {
+            FullScreenImagePreviewer(
+                items = activePreview.first,
+                initialIndex = activePreview.second,
+                imageLoader = gifImageLoader,
+                downloadingIds = downloadingIds,
+                language = language,
+                strings = strings,
+                onDismiss = { previewItemsState = null },
+                onDownload = { targetItem ->
+                    onDownloadImageItem(targetItem) { result ->
+                        scope.launch {
+                            val msg = if (result.isSuccess) {
+                                strings.savedToGalleryFeedback
+                            } else {
+                                strings.downloadFailedFeedback
+                            }
+                            snackbarHostState.showSnackbar(msg)
+                        }
+                    }
+                },
+                onCopyLink = { targetItem ->
+                    clipboardManager.setText(AnnotatedString(targetItem.imageUrl))
+                    scope.launch {
+                        snackbarHostState.showSnackbar(strings.copiedFeedback)
+                    }
+                },
+                onShare = { targetItem ->
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, targetItem.title)
+                        putExtra(Intent.EXTRA_TEXT, targetItem.imageUrl)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, targetItem.title))
+                }
+            )
         }
     }
 }

@@ -83,10 +83,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.model.ArticleBlock
+import com.example.model.ImageSearchItem
 import com.example.model.ParsedArticle
 import com.example.model.ReaderFontStyle
 import com.example.model.ReaderPreferences
 import com.example.model.ReaderSurfaceTheme
+import com.example.network.SavedMediaResult
 import com.example.ui.theme.EditorialSansFamily
 import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.theme.ReaderPalette
@@ -98,6 +100,7 @@ import kotlinx.coroutines.launch
 fun ReaderScreen(
     readerState: ReaderUiState,
     preferences: ReaderPreferences,
+    downloadingIds: Set<String> = emptySet(),
     onBack: () -> Unit,
     onRefresh: (String) -> Unit,
     onToggleBookmark: (ParsedArticle) -> Unit,
@@ -105,7 +108,8 @@ fun ReaderScreen(
     onUpdateLineHeight: (Float) -> Unit,
     onUpdateSurfaceTheme: (ReaderSurfaceTheme) -> Unit,
     onUpdateFontStyle: (ReaderFontStyle) -> Unit,
-    onUpdateShowImages: (Boolean) -> Unit
+    onUpdateShowImages: (Boolean) -> Unit,
+    onDownloadImageItem: ((ImageSearchItem, (Result<SavedMediaResult>) -> Unit) -> Unit)? = null
 ) {
     val strings = remember(preferences.language) { stringsFor(preferences.language) }
     val palette = remember(preferences.surfaceTheme) { preferences.surfaceTheme.toPalette() }
@@ -113,9 +117,11 @@ fun ReaderScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val gifImageLoader = rememberGifEnabledImageLoader()
 
     var showCopySheet by remember { mutableStateOf(false) }
     var showAppearanceSheet by remember { mutableStateOf(false) }
+    var previewArticleImage by remember { mutableStateOf<ImageSearchItem?>(null) }
 
     val listState = rememberLazyListState()
     val scrollProgress by remember {
@@ -420,6 +426,20 @@ fun ReaderScreen(
                                             .height(220.dp)
                                             .clip(RoundedCornerShape(16.dp))
                                             .background(palette.surface)
+                                            .clickable {
+                                                val isGif = article.heroImageUrl.contains(".gif", ignoreCase = true)
+                                                previewArticleImage = ImageSearchItem(
+                                                    id = article.heroImageUrl.hashCode().toString(),
+                                                    title = article.title,
+                                                    imageUrl = article.heroImageUrl,
+                                                    thumbnailUrl = article.heroImageUrl,
+                                                    sourcePageUrl = article.cleanUrl,
+                                                    sourceDomain = article.domain,
+                                                    isGif = isGif,
+                                                    formatLabel = if (isGif) "GIF" else "IMG"
+                                                )
+                                            }
+                                            .testTag("reader_hero_image")
                                     )
                                 }
                             }
@@ -525,6 +545,19 @@ fun ReaderScreen(
                                                         .height(200.dp)
                                                         .clip(RoundedCornerShape(14.dp))
                                                         .background(palette.surface)
+                                                        .clickable {
+                                                            val isGif = block.url.contains(".gif", ignoreCase = true)
+                                                            previewArticleImage = ImageSearchItem(
+                                                                id = block.url.hashCode().toString(),
+                                                                title = block.caption ?: article.title,
+                                                                imageUrl = block.url,
+                                                                thumbnailUrl = block.url,
+                                                                sourcePageUrl = article.cleanUrl,
+                                                                sourceDomain = article.domain,
+                                                                isGif = isGif,
+                                                                formatLabel = if (isGif) "GIF" else "IMG"
+                                                            )
+                                                        }
                                                 )
                                                 if (!block.caption.isNullOrBlank()) {
                                                     Text(
@@ -689,6 +722,33 @@ fun ReaderScreen(
                                 onUpdateShowImages = onUpdateShowImages
                             )
                         }
+                    }
+
+                    val activeArticleImage = previewArticleImage
+                    if (activeArticleImage != null) {
+                        FullScreenImagePreviewer(
+                            items = listOf(activeArticleImage),
+                            initialIndex = 0,
+                            imageLoader = gifImageLoader,
+                            downloadingIds = downloadingIds,
+                            language = preferences.language,
+                            strings = strings,
+                            onDismiss = { previewArticleImage = null },
+                            onDownload = { targetItem ->
+                                onDownloadImageItem?.invoke(targetItem) { res ->
+                                    scope.launch {
+                                        val msg = if (res.isSuccess) {
+                                            strings.savedToGalleryFeedback
+                                        } else {
+                                            strings.downloadFailedFeedback
+                                        }
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                }
+                            },
+                            onCopyLink = { targetItem -> copyToClipboard(targetItem.imageUrl) },
+                            onShare = { targetItem -> shareText(targetItem.imageUrl, targetItem.title) }
+                        )
                     }
                 }
             }

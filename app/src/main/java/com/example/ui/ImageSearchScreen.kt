@@ -9,7 +9,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,30 +35,23 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.ImageSearch
-import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -70,7 +62,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,8 +71,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -92,8 +81,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import coil.ImageLoader
 import coil.compose.AsyncImage
@@ -126,7 +113,6 @@ fun rememberGifEnabledImageLoader(): ImageLoader {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ImageSearchScreen(
     query: String,
@@ -153,7 +139,7 @@ fun ImageSearchScreen(
     val scope = rememberCoroutineScope()
     val gifImageLoader = rememberGifEnabledImageLoader()
 
-    var previewItem by remember { mutableStateOf<ImageSearchItem?>(null) }
+    var previewIndex by remember { mutableStateOf<Int?>(null) }
     var pendingDownloadItem by remember { mutableStateOf<ImageSearchItem?>(null) }
 
     var hasStoragePermission by remember {
@@ -505,7 +491,7 @@ fun ImageSearchScreen(
                             imageLoader = gifImageLoader,
                             isDownloading = isDownloading,
                             downloadContentDesc = strings.downloadToGallery,
-                            onOpenPreview = { previewItem = item },
+                            onOpenPreview = { previewIndex = index },
                             onDirectDownload = { triggerDownload(item) }
                         )
                     }
@@ -513,45 +499,47 @@ fun ImageSearchScreen(
             }
         }
 
-        // Full-Screen ImageSearchMan Detail Modal
-        val activeItem = previewItem
-        if (activeItem != null) {
-            ImagePreviewDialog(
-                item = activeItem,
+        // Full-Screen Zoomable Image & Details Previewer
+        val activeIndex = previewIndex
+        if (activeIndex != null && searchState is ImageSearchUiState.Success && searchState.items.isNotEmpty()) {
+            FullScreenImagePreviewer(
+                items = searchState.items,
+                initialIndex = activeIndex,
                 imageLoader = gifImageLoader,
-                isDownloading = downloadingIds.contains(activeItem.id),
+                downloadingIds = downloadingIds,
+                language = language,
                 strings = strings,
-                onDismiss = { previewItem = null },
-                onDownload = { triggerDownload(activeItem) },
-                onSetWallpaper = {
-                    onSetWallpaper(activeItem) { res ->
+                onDismiss = { previewIndex = null },
+                onDownload = { targetItem -> triggerDownload(targetItem) },
+                onSetWallpaper = { targetItem ->
+                    onSetWallpaper(targetItem) { res ->
                         scope.launch {
                             val msg = if (res.isSuccess) strings.wallpaperSetFeedback else strings.downloadFailedFeedback
                             snackbarHostState.showSnackbar(msg)
                         }
                     }
                 },
-                onCopyLink = {
-                    clipboardManager.setText(AnnotatedString(activeItem.imageUrl))
+                onCopyLink = { targetItem ->
+                    clipboardManager.setText(AnnotatedString(targetItem.imageUrl))
                     scope.launch {
                         snackbarHostState.showSnackbar(strings.copiedFeedback)
                     }
                 },
-                onShare = {
+                onShare = { targetItem ->
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, activeItem.title)
-                        putExtra(Intent.EXTRA_TEXT, activeItem.imageUrl)
+                        putExtra(Intent.EXTRA_SUBJECT, targetItem.title)
+                        putExtra(Intent.EXTRA_TEXT, targetItem.imageUrl)
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, activeItem.title))
+                    context.startActivity(Intent.createChooser(shareIntent, targetItem.title))
                 },
-                onOpenInBrowser = {
-                    previewItem = null
-                    onOpenInMiniBrowser(activeItem.sourcePageUrl)
+                onOpenInBrowser = { targetItem ->
+                    previewIndex = null
+                    onOpenInMiniBrowser(targetItem.sourcePageUrl)
                 },
-                onSearchSimilar = {
-                    val similarQuery = activeItem.title.take(40)
-                    previewItem = null
+                onSearchSimilar = { targetItem ->
+                    val similarQuery = targetItem.title.take(40)
+                    previewIndex = null
                     onSubmitSearch(similarQuery)
                 }
             )
@@ -598,7 +586,7 @@ private fun ImageResultGridCard(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Top format & dimension badge
+                // Top format & dimension/zoom badge
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -623,17 +611,28 @@ private fun ImageResultGridCard(
                         )
                     }
 
-                    item.dimensionLabel?.let { dim ->
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xAA101316)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xAA101316)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Text(
-                                text = dim,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            Icon(
+                                imageVector = Icons.Filled.ZoomIn,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
                             )
+                            item.dimensionLabel?.let { dim ->
+                                Text(
+                                    text = dim,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
                 }
@@ -695,272 +694,6 @@ private fun ImageResultGridCard(
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ImagePreviewDialog(
-    item: ImageSearchItem,
-    imageLoader: ImageLoader,
-    isDownloading: Boolean,
-    strings: AppStrings,
-    onDismiss: () -> Unit,
-    onDownload: () -> Unit,
-    onSetWallpaper: () -> Unit,
-    onCopyLink: () -> Unit,
-    onShare: () -> Unit,
-    onOpenInBrowser: () -> Unit,
-    onSearchSimilar: () -> Unit
-) {
-    val context = LocalContext.current
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            color = Color(0xF50E1114),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                // Top Header Bar
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = item.sourceDomain,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFB0BAC5)
-                            )
-                            Text(
-                                text = "• ${item.formatLabel}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                            item.dimensionLabel?.let { dim ->
-                                Text(
-                                    text = "• $dim",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFB0BAC5)
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("close_image_preview_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Close",
-                            tint = Color.White
-                        )
-                    }
-                }
-
-                // Zoomable Image / Animated GIF Center Area
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 4f)
-                                if (scale > 1f) {
-                                    offsetX += pan.x
-                                    offsetY += pan.y
-                                } else {
-                                    offsetX = 0f
-                                    offsetY = 0f
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(item.imageUrl)
-                            .crossfade(true)
-                            .build(),
-                        imageLoader = imageLoader,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offsetX,
-                                translationY = offsetY
-                            )
-                    )
-                }
-
-                // ImageSearchMan Bottom Action Panel
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xFF1A1F25),
-                    border = BorderStroke(1.dp, Color(0xFF2D353E)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = onDownload,
-                            enabled = !isDownloading,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("modal_download_gallery_button")
-                        ) {
-                            if (isDownloading) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(strings.downloadingLabel)
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "${strings.downloadToGallery} (${item.formatLabel})",
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (!item.isGif) {
-                                OutlinedButton(
-                                    onClick = onSetWallpaper,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, Color(0xFF3A4450)),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(46.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Wallpaper,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = strings.setWallpaperLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            OutlinedButton(
-                                onClick = onSearchSimilar,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, Color(0xFF3A4450)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(46.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Search,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = strings.searchSimilarLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            IconButton(
-                                onClick = onCopyLink,
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ContentCopy,
-                                    contentDescription = strings.copyImageLink,
-                                    tint = Color.White
-                                )
-                            }
-                            IconButton(
-                                onClick = onShare,
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Share,
-                                    contentDescription = strings.shareText,
-                                    tint = Color.White
-                                )
-                            }
-                            IconButton(
-                                onClick = onOpenInBrowser,
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.OpenInBrowser,
-                                    contentDescription = strings.openSourceInBrowser,
-                                    tint = Color.White
-                                )
                             }
                         }
                     }
